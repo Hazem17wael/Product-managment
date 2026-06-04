@@ -1,0 +1,31 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum ProductType {
+  public
+  private
+}
+
+model Product {
+  id            String      @id @default(uuid())
+  sku           String      @unique @db.VarChar(50)
+  name          String      @db.VarChar(200)
+  description   String?     @db.Text
+  category      String      @db.VarChar(100)
+  type          ProductType
+  price         Decimal     @db.Decimal(10, 2)
+  discountPrice Decimal?    @db.Decimal(10, 2)
+  quantity      Int
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([category])
+  @@index([type])
+  @@index([createdAt])
+}
