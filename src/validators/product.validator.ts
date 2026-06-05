@@ -2,8 +2,11 @@ import { z } from "zod";
 
 const productTypeSchema = z.enum(["public", "private"]);
 
-const priceSchema = z.number().positive().multipleOf(0.01);
-const discountPriceSchema = z.number().nonnegative().multipleOf(0.01);
+const priceSchema = z.number({ error: "Price is required" }).positive("Price must be greater than 0").multipleOf(0.01);
+const discountPriceSchema = z
+  .number({ error: "Discount price must be a number" })
+  .nonnegative("Discount price must be greater than or equal to 0")
+  .multipleOf(0.01);
 
 const descriptionValueSchema = z
   .union([z.string().trim().max(1000), z.null()])
@@ -14,23 +17,24 @@ const descriptionValueSchema = z
     return value;
   });
 
-const createDescriptionSchema = descriptionValueSchema.optional().transform((value) => value ?? null);
-
 export const createProductSchema = z
   .object({
     sku: z
-      .string()
+      .string({ error: "SKU is required and must be 3-50 characters" })
       .trim()
-      .min(3)
-      .max(50)
+      .min(3, "SKU is required and must be 3-50 characters")
+      .max(50, "SKU is required and must be 3-50 characters")
       .regex(/^[A-Za-z0-9_-]+$/, "SKU can only contain letters, numbers, hyphen, and underscore"),
-    name: z.string().trim().min(3).max(200),
-    description: createDescriptionSchema,
-    category: z.string().trim().min(2).max(100),
+    name: z.string({ error: "Name is required" }).trim().min(3, "Name must be at least 3 characters long").max(200),
+    description: descriptionValueSchema.optional().transform((value) => value ?? null),
+    category: z.string({ error: "Category is required" }).trim().min(2, "Category is required").max(100),
     type: productTypeSchema,
     price: priceSchema,
     discountPrice: discountPriceSchema.nullable().optional(),
-    quantity: z.number().int().min(0)
+    quantity: z
+      .number({ error: "Quantity is required" })
+      .int("Quantity must be an integer")
+      .min(0, "Quantity must be greater than or equal to 0")
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -38,20 +42,24 @@ export const createProductSchema = z
       ctx.addIssue({
         code: "custom",
         path: ["discountPrice"],
-        message: "discountPrice must be less than price"
+        message: "Discount price must be less than the original price"
       });
     }
   });
 
 export const updateProductSchema = z
   .object({
-    name: z.string().trim().min(3).max(200).optional(),
+    name: z.string({ error: "Name is required" }).trim().min(3, "Name must be at least 3 characters long").max(200).optional(),
     description: descriptionValueSchema.optional(),
-    category: z.string().trim().min(2).max(100).optional(),
+    category: z.string({ error: "Category is required" }).trim().min(2, "Category is required").max(100).optional(),
     type: productTypeSchema.optional(),
     price: priceSchema.optional(),
     discountPrice: discountPriceSchema.nullable().optional(),
-    quantity: z.number().int().min(0).optional()
+    quantity: z
+      .number({ error: "Quantity is required" })
+      .int("Quantity must be an integer")
+      .min(0, "Quantity must be greater than or equal to 0")
+      .optional()
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -63,14 +71,17 @@ export const updateProductSchema = z
       });
     }
 
-    if (data.price !== undefined && data.discountPrice !== undefined && data.discountPrice !== null) {
-      if (data.discountPrice >= data.price) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["discountPrice"],
-          message: "discountPrice must be less than price"
-        });
-      }
+    if (
+      data.price !== undefined &&
+      data.discountPrice !== undefined &&
+      data.discountPrice !== null &&
+      data.discountPrice >= data.price
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["discountPrice"],
+        message: "Discount price must be less than the original price"
+      });
     }
   });
 
@@ -84,7 +95,7 @@ export const listProductsQuerySchema = z
     type: productTypeSchema.optional(),
     search: z.string().trim().min(1).optional(),
     sort: z.enum(["name", "price", "quantity", "createdAt"]).default("createdAt"),
-    order: z.enum(["asc", "desc"]).default("desc"),
+    order: z.enum(["asc", "desc"]).default("asc"),
     minPrice: queryDecimal.optional(),
     maxPrice: queryDecimal.optional()
   })

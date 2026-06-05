@@ -14,10 +14,10 @@ export function validate(schema: z.ZodType, source: RequestSource = "body") {
         message: issue.message
       }));
 
-      return next(new ApiError(400, "VALIDATION_ERROR", "Validation failed", { issues }));
+      return next(new ApiError(400, "VALIDATION_ERROR", "Validation failed", issues));
     }
 
-    (req as unknown as Record<RequestSource, unknown>)[source] = result.data;
+    Object.assign(req, { [source]: result.data });
     return next();
   };
 }

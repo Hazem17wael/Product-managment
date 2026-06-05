@@ -1,9 +1,16 @@
 import { Response } from "express";
 
-export function sendSuccess(res: Response, statusCode: number, message: string, data: unknown = {}) {
+export function sendSuccess(
+  res: Response,
+  statusCode: number,
+  message: string,
+  data: unknown = null,
+  pagination?: unknown
+) {
   return res.status(statusCode).json({
     success: true,
     message,
-    data
+    data,
+    ...(pagination !== undefined && { pagination })
   });
 }

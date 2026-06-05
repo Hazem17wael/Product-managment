@@ -18,7 +18,7 @@ model Product {
   name          String      @db.VarChar(200)
   description   String?     @db.Text
   category      String      @db.VarChar(100)
-  type          ProductType
+  type          ProductType @default(public)
   price         Decimal     @db.Decimal(10, 2)
   discountPrice Decimal?    @db.Decimal(10, 2)
   quantity      Int

@@ -2,7 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { ApiError } from "../utils/apiError";
 
-export function errorHandler(error: unknown, _req: Request, res: Response, _next: NextFunction) {
+export function errorHandler(error: unknown, req: Request, res: Response, _next: NextFunction) {
   if (error instanceof ApiError) {
     return res.status(error.statusCode).json({
       success: false,
@@ -15,12 +15,18 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
   }
 
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+    const field = Array.isArray(error.meta?.target) ? error.meta.target[0] : "sku";
+    const value = field === "sku" && typeof req.body?.sku === "string" ? req.body.sku : undefined;
+
     return res.status(409).json({
       success: false,
-      message: "Product SKU already exists",
+      message: "Product with this SKU already exists",
       error: {
         code: "DUPLICATE_SKU",
-        details: {}
+        details: {
+          field,
+          value
+        }
       }
     });
   }

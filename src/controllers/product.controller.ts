@@ -12,28 +12,16 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
   try {
     const body = req.body as CreateProductInput;
 
-    const existingSku = await prisma.product.findUnique({
-      where: { sku: body.sku }
-    });
-
-    if (existingSku) {
-      throw new ApiError(409, "DUPLICATE_SKU", "Product SKU already exists");
-    }
-
     const product = await prisma.product.create({
       data: {
-        sku: body.sku,
-        name: body.name,
-        description: body.description,
-        category: body.category,
-        type: body.type,
-        price: body.price,
-        discountPrice: body.discountPrice ?? null,
-        quantity: body.quantity
+        ...body,
+        discountPrice: body.discountPrice ?? null
       }
     });
 
-    return sendSuccess(res, 201, "Product created successfully", { product: formatProduct(product) });
+    console.info(`Product created successfully: ${product.sku}`);
+
+    return sendSuccess(res, 201, "Product created successfully", formatProduct(product));
   } catch (error) {
     return next(error);
   }
@@ -43,30 +31,17 @@ export async function listProducts(req: Request, res: Response, next: NextFuncti
   try {
     const query = req.query as unknown as ListProductsQuery;
     const where: Prisma.ProductWhereInput = {};
-
     const filters: Prisma.ProductWhereInput[] = [];
 
     if (req.userRole === "user") {
       filters.push({ type: "public" });
     }
-
     if (query.category) {
       filters.push({ category: query.category });
     }
-
     if (query.type) {
-      filters.push({ type: query.type as ProductType });
+      filters.push({ type: query.type });
     }
-
-    if (query.search) {
-      filters.push({
-        OR: [
-          { name: { contains: query.search } },
-          { description: { contains: query.search } }
-        ]
-      });
-    }
-
     if (query.minPrice !== undefined || query.maxPrice !== undefined) {
       filters.push({
         price: {
@@ -83,28 +58,48 @@ export async function listProducts(req: Request, res: Response, next: NextFuncti
     const skip = (query.page - 1) * query.limit;
     const orderBy = { [query.sort]: query.order } as Prisma.ProductOrderByWithRelationInput;
 
-    const [totalItems, products] = await Promise.all([
-      prisma.product.count({ where }),
-      prisma.product.findMany({
-        where,
-        skip,
-        take: query.limit,
-        orderBy
-      })
-    ]);
+    let totalItems: number;
+    let products;
+
+    if (query.search) {
+      const search = query.search.toLowerCase();
+      const allProducts = await prisma.product.findMany({ where, orderBy });
+      const matchedProducts = allProducts.filter((product) => {
+        return (
+          product.name.toLowerCase().includes(search) ||
+          Boolean(product.description?.toLowerCase().includes(search))
+        );
+      });
+
+      totalItems = matchedProducts.length;
+      products = matchedProducts.slice(skip, skip + query.limit);
+    } else {
+      [totalItems, products] = await Promise.all([
+        prisma.product.count({ where }),
+        prisma.product.findMany({
+          where,
+          skip,
+          take: query.limit,
+          orderBy
+        })
+      ]);
+    }
 
     const totalPages = Math.max(1, Math.ceil(totalItems / query.limit));
+    const listData = products.map((product) => {
+      const { description: _description, ...data } = formatProduct(product);
+      return data;
+    });
 
-    return sendSuccess(res, 200, "Products fetched successfully", {
-      products: products.map(formatProduct),
-      pagination: {
-        currentPage: query.page,
-        totalPages,
-        totalItems,
-        itemsPerPage: query.limit,
-        hasNextPage: query.page < totalPages,
-        hasPreviousPage: query.page > 1
-      }
+    console.info(`Products retrieved successfully: page ${query.page}`);
+
+    return sendSuccess(res, 200, "Products retrieved successfully", listData, {
+      currentPage: query.page,
+      totalPages,
+      totalItems,
+      itemsPerPage: query.limit,
+      hasNextPage: query.page < totalPages,
+      hasPreviousPage: query.page > 1
     });
   } catch (error) {
     return next(error);
@@ -123,10 +118,12 @@ export async function getProductById(req: Request, res: Response, next: NextFunc
     const product = await prisma.product.findFirst({ where });
 
     if (!product) {
-      throw new ApiError(404, "NOT_FOUND", "Product not found");
+      throw new ApiError(404, "NOT_FOUND", "Product not found", { resource: "Product", id });
     }
 
-    return sendSuccess(res, 200, "Product fetched successfully", { product: formatProduct(product) });
+    console.info(`Product retrieved successfully: ${product.sku}`);
+
+    return sendSuccess(res, 200, "Product retrieved successfully", formatProduct(product));
   } catch (error) {
     return next(error);
   }
@@ -140,7 +137,7 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
     const product = await prisma.product.findUnique({ where: { id } });
 
     if (!product) {
-      throw new ApiError(404, "NOT_FOUND", "Product not found");
+      throw new ApiError(404, "NOT_FOUND", "Product not found", { resource: "Product", id });
     }
 
     const nextPrice = body.price !== undefined ? body.price : Number(product.price);
@@ -150,15 +147,11 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
       nextDiscountPrice = body.discountPrice ?? null;
     }
 
+    // Needed when only discountPrice is sent; Zod cannot compare against the stored price.
     if (nextDiscountPrice !== null && nextDiscountPrice >= nextPrice) {
-      throw new ApiError(400, "VALIDATION_ERROR", "Validation failed", {
-        issues: [
-          {
-            field: "discountPrice",
-            message: "discountPrice must be less than price"
-          }
-        ]
-      });
+      throw new ApiError(400, "VALIDATION_ERROR", "Validation failed", [
+        { field: "discountPrice", message: "Discount price must be less than the original price" }
+      ]);
     }
 
     const data: Prisma.ProductUpdateInput = {};
@@ -176,7 +169,9 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
       data
     });
 
-    return sendSuccess(res, 200, "Product updated successfully", { product: formatProduct(updatedProduct) });
+    console.info(`Product updated successfully: ${updatedProduct.sku}`);
+
+    return sendSuccess(res, 200, "Product updated successfully", formatProduct(updatedProduct));
   } catch (error) {
     return next(error);
   }
@@ -188,14 +183,16 @@ export async function deleteProduct(req: Request, res: Response, next: NextFunct
     const product = await prisma.product.findUnique({ where: { id } });
 
     if (!product) {
-      throw new ApiError(404, "NOT_FOUND", "Product not found");
+      throw new ApiError(404, "NOT_FOUND", "Product not found", { resource: "Product", id });
     }
 
-    const deleted = await prisma.product.delete({ where: { id } });
+    await prisma.product.delete({ where: { id } });
+
+    console.info(`Product deleted successfully: ${product.sku}`);
 
     return sendSuccess(res, 200, "Product deleted successfully", {
-      id: deleted.id,
-      sku: deleted.sku
+      id: product.id,
+      sku: product.sku
     });
   } catch (error) {
     return next(error);
@@ -204,68 +201,75 @@ export async function deleteProduct(req: Request, res: Response, next: NextFunct
 
 export async function getProductStats(_req: Request, res: Response, next: NextFunction) {
   try {
-    const [
-      totalProducts,
-      aggregations,
-      outOfStockCount,
-      categoryGroups,
-      typeGroups,
-      rawSums
-    ] = await Promise.all([
-      prisma.product.count(),
-      prisma.product.aggregate({
-        _avg: {
-          price: true
-        }
-      }),
-      prisma.product.count({
-        where: { quantity: 0 }
-      }),
-      prisma.product.groupBy({
-        by: ["category"],
-        _count: {
-          id: true
-        }
-      }),
-      prisma.product.groupBy({
-        by: ["type"],
-        _count: {
-          id: true
-        }
-      }),
-      prisma.$queryRaw<Array<{ totalInventoryValue: unknown; totalDiscountedValue: unknown }>>`
-        SELECT 
-          SUM(price * quantity) as totalInventoryValue,
-          SUM(CASE WHEN discountPrice IS NOT NULL THEN discountPrice * quantity ELSE 0 END) as totalDiscountedValue
-        FROM Product
-      `
+    const products = await prisma.product.findMany({
+      select: {
+        category: true,
+        type: true,
+        price: true,
+        discountPrice: true,
+        quantity: true
+      }
+    });
+
+    const categoryStats = new Map<string, { count: number; totalValue: Prisma.Decimal }>();
+    const typeStats = new Map<ProductType, { count: number; totalValue: Prisma.Decimal }>([
+      ["public", { count: 0, totalValue: new Prisma.Decimal(0) }],
+      ["private", { count: 0, totalValue: new Prisma.Decimal(0) }]
     ]);
+    let totalInventoryValue = new Prisma.Decimal(0);
+    let totalDiscountedValue = new Prisma.Decimal(0);
+    let outOfStockCount = 0;
 
-    const totalInventoryValue = Number(rawSums[0]?.totalInventoryValue ?? 0);
-    const totalDiscountedValue = Number(rawSums[0]?.totalDiscountedValue ?? 0);
-    const averagePrice = Number(aggregations._avg.price ?? 0);
+    for (const product of products) {
+      const productInventoryValue = product.price.mul(product.quantity);
+      totalInventoryValue = totalInventoryValue.plus(productInventoryValue);
 
-    const productsByCategory: Record<string, number> = {};
-    for (const group of categoryGroups) {
-      productsByCategory[group.category] = group._count.id;
+      if (product.discountPrice !== null) {
+        totalDiscountedValue = totalDiscountedValue.plus(product.discountPrice.mul(product.quantity));
+      }
+
+      if (product.quantity === 0) {
+        outOfStockCount += 1;
+      }
+
+      const category = categoryStats.get(product.category) ?? {
+        count: 0,
+        totalValue: new Prisma.Decimal(0)
+      };
+      category.count += 1;
+      category.totalValue = category.totalValue.plus(productInventoryValue);
+      categoryStats.set(product.category, category);
+
+      const type = typeStats.get(product.type) ?? {
+        count: 0,
+        totalValue: new Prisma.Decimal(0)
+      };
+      type.count += 1;
+      type.totalValue = type.totalValue.plus(productInventoryValue);
+      typeStats.set(product.type, type);
     }
 
-    const productsByType: Record<ProductType, number> = {
-      public: 0,
-      private: 0
-    };
-    for (const group of typeGroups) {
-      productsByType[group.type] = group._count.id;
-    }
+    const totalProducts = products.length;
+    const averagePrice = totalProducts === 0 ? 0 : totalInventoryValue.div(totalProducts).toNumber();
 
-    return sendSuccess(res, 200, "Product stats fetched successfully", {
+    console.info("Statistics retrieved successfully");
+
+    return sendSuccess(res, 200, "Statistics retrieved successfully", {
       totalProducts,
-      totalInventoryValue: roundMoney(totalInventoryValue),
-      totalDiscountedValue: roundMoney(totalDiscountedValue),
+      totalInventoryValue: roundMoney(totalInventoryValue.toNumber()),
+      totalDiscountedValue: roundMoney(totalDiscountedValue.toNumber()),
       averagePrice: roundMoney(averagePrice),
       outOfStockCount,
-      productsByCategory,
-      productsByType
+      productsByCategory: Array.from(categoryStats, ([category, stats]) => ({
+        category,
+        count: stats.count,
+        totalValue: roundMoney(stats.totalValue.toNumber())
+      })),
+      productsByType: Array.from(typeStats, ([type, stats]) => ({
+        type,
+        count: stats.count,
+        totalValue: roundMoney(stats.totalValue.toNumber())
+      }))
     });
   } catch (error) {
     return next(error);
