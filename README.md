@@ -15,6 +15,40 @@ npm run dev
 
 Update `DATABASE_URL` in `.env` before running migrations.
 
+## Docker
+
+The normal local setup above still works. Docker is an optional way to run the API with MySQL.
+
+```bash
+docker compose up --build
+```
+
+API URL:
+
+```text
+http://localhost:3000
+```
+
+Swagger URL:
+
+```text
+http://localhost:3000/api-docs
+```
+
+Docker exposes MySQL on local port `3307` and uses `prisma migrate deploy` inside the API container. Do not use `prisma migrate dev` inside Docker.
+
+Stop containers:
+
+```bash
+docker compose down
+```
+
+Reset the Docker database:
+
+```bash
+docker compose down -v
+```
+
 ## Scripts
 
 ```bash
